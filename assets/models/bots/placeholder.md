@@ -1,0 +1,1 @@
+sdfs for bots (e.g. stereo bot)
