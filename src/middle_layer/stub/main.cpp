@@ -10,7 +10,7 @@
 
 int main(){
 
-    StubFCU tester(1);
+    StubFCU tester(3000);
 
     return 0;
 }
