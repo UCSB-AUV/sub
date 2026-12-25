@@ -1,7 +1,7 @@
 /**
  * @file stub_fcu.h
  * @author Alvin Lee (nitron532)
- * @date 2026-12-16
+ * @date 2026-12-21
  * @brief Declares the StubFCU class for MAVLink communication testing.
  *
  * Provides fake IMU readings that are transmitted in MAVLink over TCP.
@@ -34,6 +34,8 @@ class StubFCU{
          * @throws std::system_error Upon socket listening failures.
          */
         StubFCU(int p);
+        
+        ~StubFCU();
 
     private:
         int port;
@@ -42,11 +44,11 @@ class StubFCU{
         socklen_t addrlen = sizeof(address);
         std::atomic<bool> die{false}; // set to true to kill heartbeat broadcasting
         std::thread heartbeat_send_worker;
-        std::thread heartbeat_receive_worker;
         std::mutex send_mutex;
         int16_t fake_IMU_val = 0;
         const uint8_t system_id = 42;
         const uint8_t component_id = static_cast<uint8_t>(MAV_COMP_ID_AUTOPILOT1);
+        int client_fd;
         // may eventually want a client_fd vector so we dont have to pass it everywhere and so that we can support multiple clients
 
         /**
@@ -66,7 +68,7 @@ class StubFCU{
          * 
          * @param[in] msg The received message from the socket.
          */
-        void handle_message(const mavlink_message_t& msg, int client_fd);
+        void handle_message(const mavlink_message_t& msg);
 
         /**
          * @brief Thread function for sending heartbeat.
@@ -74,9 +76,8 @@ class StubFCU{
          * Uses the send_msg() function with a sleep interval.
          * 
          * @param[in] _this The this pointer of the instance creating the heartbeat sender thread.
-         * @param[in] client_fd The socket file descriptor used for the connected client.
          */
-        static void send_heartbeat(StubFCU* _this, int client_fd);
+        static void send_heartbeat(StubFCU* _this);
 
         /**
          * @brief Process received heartbeat message.
@@ -88,10 +89,18 @@ class StubFCU{
          */
         void handle_heartbeat(const mavlink_message_t& msg);
 
-        template <typename PackFn>
-        void send_msg(PackFn&& pack, int client_fd, ); //this may end up being a shared function between stub middle layer and stubFCU
-        // do the pack functions for encode_ chan all take the same parameters?
-        // if not, packing / encoding can happen outside, while sending can just be the mutexed while in this function without a template.
+        
+        /**
+         * @brief Send a MAVLink message over channel 0.
+         * 
+         * Acquires send mutex and loop sends the whole message.
+         * 
+         * @param[in] pack An encode_chan MAVLink function.
+         * @param[in] data Message data struct.
+         * @throws std::runtime_error If the send on client_fd is invalid.
+         */
+        template <typename PackFn, typename PackData>
+        void send_msg(PackFn pack, PackData& data); 
 };
 /*
 
