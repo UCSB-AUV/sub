@@ -5,7 +5,9 @@ Members will be assigned issues that represent either actual issues with existin
 As you work through these issues, please respond to your assigned issue wtih any comments needed for clarification or other purposes. This will help us maintain a clear history of revisions and additions for future reference.
 
 ## How to write and push?
-Create a branch / work on the branch for your assigned Project, name it `<Your Name>` (e.g. `Alvin`). For the issues assigned to you in your
+Create a branch / work on the branch for your assigned Project, name it `<Your Name>` (e.g. `Alvin`).
+Always make sure to pull before you start working!!!
+For the issues assigned to you in your
 project, develop them inside the Project branch. Once your issue is finished, open a pull request to 
 merge the Project branch with main, and link the pull request to the issue.
 
