@@ -29,8 +29,23 @@ void StubFCU::open_socket(int p){
         }
 }
 
-StubFCU::StubFCU(int p, double interval){
+StubFCU::StubFCU(int p, double interval, bool realistic, int16_t seed){
     try{
+        this->realistic_imu = realistic;
+        if(realistic){
+            std::random_device rd;
+            this->gen = std::mt19937(seed < 0 ? rd() : seed);
+
+            std::uniform_int_distribution<int16_t> val_dist(
+                std::numeric_limits<int16_t>::min(),
+                std::numeric_limits<int16_t>::max()
+            );
+
+            for(size_t i = 0; i < this->fake_imu_vals.size(); i++){
+                this->fake_imu_vals[i] = val_dist(this->gen);
+                this->fake_imu_steps[i] = this->step_dist(this->gen);
+            }
+        }
         if(interval < 0){
             throw std::invalid_argument("Invalid interval argument, must be positive.");
         }
@@ -122,7 +137,7 @@ void StubFCU::handle_message(const mavlink_message_t& msg) {
                 case MAV_CMD_REQUEST_MESSAGE: {
                     switch (static_cast<uint32_t>(cmd.param1)) {
                         case MAVLINK_MSG_ID_RAW_IMU: {
-                            this->fake_IMU_val++;
+                            this->step_fake_raw_imu();
                             time_t now = time(nullptr);
                             if (now == -1) {
                                 throw std::runtime_error("time() call failed when packing fake IMU data.");
@@ -131,15 +146,15 @@ void StubFCU::handle_message(const mavlink_message_t& msg) {
                             // Populate mavlink_raw_imu_t (note: time_usec expects microseconds)
                             mavlink_raw_imu_t raw_imu_nums{};
                             raw_imu_nums.time_usec = static_cast<uint64_t>(now) * 1000000ULL;
-                            raw_imu_nums.xacc = this->fake_IMU_val;
-                            raw_imu_nums.yacc = this->fake_IMU_val;
-                            raw_imu_nums.zacc = this->fake_IMU_val;
-                            raw_imu_nums.xgyro = this->fake_IMU_val;
-                            raw_imu_nums.ygyro = this->fake_IMU_val;
-                            raw_imu_nums.zgyro = this->fake_IMU_val;
-                            raw_imu_nums.xmag = this->fake_IMU_val;
-                            raw_imu_nums.ymag = this->fake_IMU_val;
-                            raw_imu_nums.zmag = this->fake_IMU_val;
+                            raw_imu_nums.xacc = this->fake_imu_vals[0];
+                            raw_imu_nums.yacc = this->fake_imu_vals[1];
+                            raw_imu_nums.zacc = this->fake_imu_vals[2];
+                            raw_imu_nums.xgyro = this->fake_imu_vals[3];
+                            raw_imu_nums.ygyro = this->fake_imu_vals[4];
+                            raw_imu_nums.zgyro = this->fake_imu_vals[5];
+                            raw_imu_nums.xmag = this->fake_imu_vals[6];
+                            raw_imu_nums.ymag = this->fake_imu_vals[7];
+                            raw_imu_nums.zmag = this->fake_imu_vals[8];
                             raw_imu_nums.id = 0;
                             raw_imu_nums.temperature = 0;
 
@@ -245,4 +260,33 @@ void StubFCU::enqueue_msg(uint8_t* msg_buf, uint16_t msg_len, int msg_id ){
     std::lock_guard<std::mutex> lock(this->queue_mutex);
     this->message_queue.emplace(msg_buf, msg_len, msg_id);
     this->send_cv.notify_one();
+}
+
+void StubFCU::step_fake_raw_imu(){
+    if(this->realistic_imu){
+        for(size_t i = 0; i < this->fake_imu_steps.size(); i++){
+            int16_t step = this->step_dist(this->gen);
+            if(step > 0 && this->fake_imu_steps[i] > std::numeric_limits<int16_t>::max() - step){
+                this->fake_imu_steps[i] = std::numeric_limits<int16_t>::max();
+            }
+            else if(step < 0 && this->fake_imu_steps[i] < std::numeric_limits<int16_t>::min() - step){
+                this->fake_imu_steps[i] = std::numeric_limits<int16_t>::min();
+            }
+            else{
+                this->fake_imu_steps[i] += step;
+            }
+        }
+    }
+    for(size_t i = 0; i < this->fake_imu_vals.size(); i++){
+        int16_t step = this->fake_imu_steps[i];
+        if(step > 0 && this->fake_imu_vals[i] > std::numeric_limits<int16_t>::max() - step){
+            this->fake_imu_vals[i] = std::numeric_limits<int16_t>::max();
+        }
+        else if(step < 0 && this->fake_imu_vals[i] < std::numeric_limits<int16_t>::min() - step){
+            this->fake_imu_vals[i] = std::numeric_limits<int16_t>::min();
+        }
+        else{
+            this->fake_imu_vals[i] += step;
+        }
+    }
 }

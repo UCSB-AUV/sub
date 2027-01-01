@@ -1,7 +1,7 @@
 /**
  * @file stub_fcu.h
  * @author Alvin Lee (nitron532)
- * @date 2026-12-31
+ * @date 2027-1-1
  * @brief Declares the StubFCU class for MAVLink communication testing.
  *
  * Provides fake IMU readings that are transmitted in MAVLink over TCP.
@@ -12,18 +12,24 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
-#include <atomic>
-#include <thread>
+
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
 #include <cerrno>
+
+#include <atomic>
+#include <thread>
 #include <mutex>
 #include <time.h>
 #include <queue>
 #include <functional>
 #include <memory>
 #include <condition_variable>
+
+#include <limits>
+#include <random>
+#include <vector>
 
 struct MavMessageWrapper{
     std::unique_ptr<uint8_t[]> msg_buf;
@@ -54,10 +60,12 @@ class StubFCU{
          * 
          * @param[in] p The port number to bind to (must not be a system port, i.e. p > 1024)
          * @param[in] interval The max send interval for messages.
+         * @param[in] realistic Whether or not to generate 16-bit signed values for fake IMU values.
+         * @param[in] seed Seed for random IMU val generation, only for realistic mode. Negative seed uses random number for seed, nonnegative uses argument value.
          * @throws std::system_error Upon socket listening failures.
          * @throws std::invalid_argument Upon negative send interval argument.
          */
-        StubFCU(int p, double interval);
+        StubFCU(int p, double interval, bool realistic, int16_t seed);
         
         ~StubFCU();
 
@@ -70,7 +78,14 @@ class StubFCU{
         std::thread heartbeat_enqueue_worker;
         std::thread send_worker;
         std::mutex queue_mutex;
-        int16_t fake_IMU_val = 0;
+
+        std::vector<int16_t> fake_imu_vals = std::vector<int16_t>(9, 0);
+        std::vector<int16_t> fake_imu_steps = std::vector<int16_t>(9, 1);
+        bool realistic_imu = false;
+        std::mt19937 gen;
+        // TODO config?
+        std::uniform_int_distribution<int16_t> step_dist = std::uniform_int_distribution<int16_t>(-1028, 1028);
+
         const uint8_t system_id = 42;
         const uint8_t component_id = static_cast<uint8_t>(MAV_COMP_ID_AUTOPILOT1);
         int client_fd;
@@ -142,4 +157,11 @@ class StubFCU{
          * @param[in] msg_id The mavlink_message_t message id.
          */
         void enqueue_msg(uint8_t* msg_buf, uint16_t msg_len, int msg_id);
+
+        /**
+         * @brief Steps fake raw IMU values based on realistic toggle.
+         * 
+         * Either increments by 1 (non-realistic) or steps values in 16-bit signed range.
+         */
+        void step_fake_raw_imu();
 };

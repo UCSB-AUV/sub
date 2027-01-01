@@ -5,7 +5,7 @@
  * @brief Example for how to interact with the StubFCU class.
  * 
  * Starts a simple single-threaded client that sends IMU requests
- * and receives heartbeats upon user input.
+ * and receives heartbeats / IMU responses.
  * 
  */
 
@@ -54,15 +54,17 @@ void handle_message(const mavlink_message_t& msg, int i){
 int main(int argc, char** argv){
 
     if(argc < 3){
-        std::cerr << "Usage: ./main send_interval port" << std::endl;
+        std::cerr << "Usage: ./main <send_interval: double> <port: int> <realistic: 0 for incremental, non-zero for realistic> <seed: int, negative for random, nonnegative for passed seed>" << std::endl;
         exit(1);
     }
 
     int port = std::atoi(argv[2]);
     double interval = std::stod(argv[1]);
+    bool realistic = std::atoi(argv[3]);
+    int seed = std::atoi(argv[4]);
 
     std::thread fcu_thread([&]{
-        StubFCU tester(port, interval);
+        StubFCU tester(port, interval, realistic, seed);
     });
 
     std::this_thread::sleep_for(std::chrono::seconds(3));
@@ -77,7 +79,6 @@ int main(int argc, char** argv){
     server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     server_addr.sin_family = AF_INET;
     server_addr.sin_port = htons(port);
-
 
     if(connect(sock, (sockaddr*)&server_addr, sizeof(server_addr)) < 0){
         throw std::runtime_error("Connection failed");
@@ -117,11 +118,10 @@ int main(int argc, char** argv){
             sent_bytes += curr_send_bytes;
         }
 
-
         mavlink_status_t status;
         
         // while (true){
-        // this doesn't necessarily receive the IMU response, since a heartbeat may be sent in between the IMU request and the IMU response
+        // this doesn't necessarily receive the IMU response from the previous send, since a heartbeat may be sent in between the IMU request and the IMU response
             uint8_t recv_buf[MAVLINK_MAX_PACKET_LEN];
             ssize_t received_bytes = recv(sock, recv_buf, sizeof(recv_buf), 0);
             if (received_bytes == 0){
@@ -138,15 +138,10 @@ int main(int argc, char** argv){
             }
             // break; // what if the socket doesnt have all the bytes yet?
         // }
-        // std::getline(std::cin, userInput); 
-        // blocking here for input accumulates heartbeats in the next receive.
         // a more realistic design should delegate sending to a worker thread so 
         // the receiver thread doesn't block on a send.
 
     }
-    // std::cout << "receiving end exiting" << std::endl;
-
-    // fcu_thread.join();
 
     return 0;
 }
