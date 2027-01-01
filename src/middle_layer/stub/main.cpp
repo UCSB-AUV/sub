@@ -1,7 +1,7 @@
 /**
  * @file main.cpp
  * @author Alvin Lee (nitron532)
- * @date 2026-12-24
+ * @date 2027-1-1
  * @brief Example for how to interact with the StubFCU class.
  * 
  * Starts a simple single-threaded client that sends IMU requests
@@ -13,8 +13,8 @@
 #include <cstring>
 #include <cassert>
 
-void handle_heartbeat(const mavlink_message_t& msg){
-    std::cout << "Got heartbeat from " << msg.sysid << " " << msg.compid << std::endl;
+void handle_heartbeat(const mavlink_message_t& msg, int i){
+    std::cout << "Message "<< i << ": Got heartbeat from " << msg.sysid << " " << msg.compid << std::endl;
 }
 
 void handle_message(const mavlink_message_t& msg, int i){
@@ -22,7 +22,7 @@ void handle_message(const mavlink_message_t& msg, int i){
     switch (msg.msgid){
         case MAVLINK_MSG_ID_HEARTBEAT: 
             {
-                handle_heartbeat(msg);
+                handle_heartbeat(msg, i);
                 break;
             }
         case MAVLINK_MSG_ID_RAW_IMU:
@@ -41,7 +41,7 @@ void handle_message(const mavlink_message_t& msg, int i){
                 uint8_t imu_id = raw_imu.id; // 0-indexed IMU instance
 
                 
-                std::cout << "Message "<< i << " IMU: " << ax << " " << ay << " " << az << " " << gx << " " << gy
+                std::cout << "Message "<< i << ": IMU: " << ax << " " << ay << " " << az << " " << gx << " " << gy
                 << " " << gz << " " << imu_id << std::endl;
                 break;
             }
@@ -51,11 +51,21 @@ void handle_message(const mavlink_message_t& msg, int i){
     }
 }
 
-int main(){
+int main(int argc, char** argv){
 
-    std::thread fcu_thread([]{
-        StubFCU tester(2048);
+    if(argc < 3){
+        std::cerr << "Usage: ./main send_interval port" << std::endl;
+        exit(1);
+    }
+
+    int port = std::atoi(argv[2]);
+    double interval = std::stod(argv[1]);
+
+    std::thread fcu_thread([&]{
+        StubFCU tester(port, interval);
     });
+
+    std::this_thread::sleep_for(std::chrono::seconds(3));
 
 
     int sock = socket(AF_INET, SOCK_STREAM, 0);
@@ -63,10 +73,10 @@ int main(){
         throw std::runtime_error("Failed to open socket.");
     }
 
-    sockaddr_in server_addr;
+    sockaddr_in server_addr{};
     server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(2048);
+    server_addr.sin_port = htons(port);
 
 
     if(connect(sock, (sockaddr*)&server_addr, sizeof(server_addr)) < 0){
@@ -77,13 +87,8 @@ int main(){
     uint8_t compid = static_cast<uint8_t>(MAV_COMP_ID_USER1);
     uint8_t fcu_compid = static_cast<uint8_t>(MAV_COMP_ID_AUTOPILOT1);
 
-    /*
-        same thread handles send and receive. in a more realistic setup, we may want dispatchable
-        worker threads handling communications that aren't just quick data reads like heartbeats and IMU values in this example.
-    */
     int i = 0;
-    std::string userInput = "";
-    while(userInput != "stop"){
+    while(true){
         i++;
         mavlink_message_t msg;
 
@@ -116,6 +121,7 @@ int main(){
         mavlink_status_t status;
         
         // while (true){
+        // this doesn't necessarily receive the IMU response, since a heartbeat may be sent in between the IMU request and the IMU response
             uint8_t recv_buf[MAVLINK_MAX_PACKET_LEN];
             ssize_t received_bytes = recv(sock, recv_buf, sizeof(recv_buf), 0);
             if (received_bytes == 0){
@@ -132,15 +138,15 @@ int main(){
             }
             // break; // what if the socket doesnt have all the bytes yet?
         // }
-        std::getline(std::cin, userInput); 
+        // std::getline(std::cin, userInput); 
         // blocking here for input accumulates heartbeats in the next receive.
         // a more realistic design should delegate sending to a worker thread so 
         // the receiver thread doesn't block on a send.
 
     }
-    std::cout << "receiving end exiting" << std::endl;
+    // std::cout << "receiving end exiting" << std::endl;
 
-    fcu_thread.join();
+    // fcu_thread.join();
 
     return 0;
 }

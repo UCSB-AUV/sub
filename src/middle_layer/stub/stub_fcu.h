@@ -1,7 +1,7 @@
 /**
  * @file stub_fcu.h
  * @author Alvin Lee (nitron532)
- * @date 2026-12-21
+ * @date 2026-12-31
  * @brief Declares the StubFCU class for MAVLink communication testing.
  *
  * Provides fake IMU readings that are transmitted in MAVLink over TCP.
@@ -20,6 +20,28 @@
 #include <cerrno>
 #include <mutex>
 #include <time.h>
+#include <queue>
+#include <functional>
+#include <memory>
+#include <condition_variable>
+
+struct MavMessageWrapper{
+    std::unique_ptr<uint8_t[]> msg_buf;
+    uint16_t msg_len;
+    int msg_id;
+
+    MavMessageWrapper(uint8_t* data, uint16_t len, int id): msg_buf(data), msg_len(len), msg_id(id){}
+
+    MavMessageWrapper(MavMessageWrapper&& other) noexcept = default;
+    MavMessageWrapper& operator=(MavMessageWrapper&& other) noexcept = default;
+
+    // enforcing move only
+    MavMessageWrapper(const MavMessageWrapper&) = delete;
+    MavMessageWrapper& operator=(const MavMessageWrapper&) = delete;
+
+    ~MavMessageWrapper() = default;
+
+};
 
 class StubFCU{
     public:
@@ -31,9 +53,11 @@ class StubFCU{
          * The worker sleeps for a second between each heartbeat send (1HZ).
          * 
          * @param[in] p The port number to bind to (must not be a system port, i.e. p > 1024)
+         * @param[in] interval The max send interval for messages.
          * @throws std::system_error Upon socket listening failures.
+         * @throws std::invalid_argument Upon negative send interval argument.
          */
-        StubFCU(int p);
+        StubFCU(int p, double interval);
         
         ~StubFCU();
 
@@ -43,13 +67,21 @@ class StubFCU{
         sockaddr_in address;
         socklen_t addrlen = sizeof(address);
         std::atomic<bool> die{false}; // set to true to kill heartbeat broadcasting
-        std::thread heartbeat_send_worker;
-        std::mutex send_mutex;
+        std::thread heartbeat_enqueue_worker;
+        std::thread send_worker;
+        std::mutex queue_mutex;
         int16_t fake_IMU_val = 0;
         const uint8_t system_id = 42;
         const uint8_t component_id = static_cast<uint8_t>(MAV_COMP_ID_AUTOPILOT1);
         int client_fd;
-        // may eventually want a client_fd vector so we dont have to pass it everywhere and so that we can support multiple clients
+
+        std::chrono::steady_clock::time_point last_sent{std::chrono::steady_clock::now()};
+        std::condition_variable send_cv;
+        std::queue<MavMessageWrapper> message_queue;
+        double send_interval = 1; 
+        // send a message at most every send_interval 
+        // if now - last_send < send_interval, block send_message() until the interval passes
+        // may eventually want a client_fd vector so that we can support multiple clients
 
         /**
          * @brief Creates and binds the StubFCU listening socket on 127.0.0.1 on the given port.
@@ -71,13 +103,13 @@ class StubFCU{
         void handle_message(const mavlink_message_t& msg);
 
         /**
-         * @brief Thread function for sending heartbeat.
+         * @brief Thread function for enqueueing heartbeat msg.
          * 
-         * Uses the send_msg() function with a sleep interval.
+         * Uses the enqueue_msg() function with a sleep interval.
          * 
-         * @param[in] _this The this pointer of the instance creating the heartbeat sender thread.
+         * @param[in] _this The this pointer of the instance creating the heartbeat enqueuer thread.
          */
-        static void send_heartbeat(StubFCU* _this);
+        static void enqueue_heartbeat(StubFCU* _this);
 
         /**
          * @brief Process received heartbeat message.
@@ -89,47 +121,25 @@ class StubFCU{
          */
         void handle_heartbeat(const mavlink_message_t& msg);
 
-        
+
         /**
-         * @brief Send a MAVLink message over channel 0.
+         * @brief Thread function to send a MAVLink message over channel 0.
          * 
-         * Acquires send mutex and loop sends the whole message.
+         * Pops from message queue and sends on an interval.
          * 
-         * @param[in] pack An encode_chan MAVLink function.
-         * @param[in] data Message data struct.
-         * @throws std::runtime_error If the send on client_fd is invalid.
+         * @param[in] _this The this pointer of the instance creating the heartbeat enqueuer thread.
          */
-        template <typename PackFn, typename PackData>
-        void send_msg(PackFn pack, PackData& data); 
+        static void send_msg(StubFCU* _this);
+
+
+        /**
+         * @brief Enqueues a message to be sent over channel 0.
+         * 
+         * Acquires queue mutex and moves data into MavWrapperMessage queue.
+         * 
+         * @param[in] msg_buf The packed msg buffer.
+         * @param[in] msg_len The length of the packed message in bytes.
+         * @param[in] msg_id The mavlink_message_t message id.
+         */
+        void enqueue_msg(uint8_t* msg_buf, uint16_t msg_len, int msg_id);
 };
-/*
-
-StubFCU                                                             StubMiddleLayer
-
-    |------------------------------- channel 1 -----------mutex-----heartbeat send thread
-    |                                                       |-------main command requester thread
-    V                                                                  ^
-main handler thread -----mutex------ channel 0 ------------------------|
-heartbeat send thread ----|
-
-why this works with the concerns in the second proposal:
-- only one thread reads (the main thread), no recv contention
-- threads send on the same channel, so packets are received with consistent id tuple and seq order
-
-
-templated pack message function (shared between stub fcu and stub middle layer. could maybe make a mavlink utils class?)
-
-
-
-or 
-heartbeat worker <-----------------channel 1-------------> heartbeat worker
-telemetry main thread <------------channel 0-------------> main requester thread
-
-argument against the second proposal
-- the channels share one TCP connection, calling read on this means channel 0 traffic might end up going to heartbeat worker
-if the heartbeat worker calls recv first
-- main threads and workers share sys and component IDs, but have different seq numbers since theyre on different channels.
-this may trigger some packet loss response when the middle layer sees weirdly ordered packets coming from the same (sysid, compid)
-even though theyre on separate channels
-
-*/
